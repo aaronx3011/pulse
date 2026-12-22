@@ -1,3 +1,5 @@
+mod docker;
+
 use std::env;
 use std::fs;
 use std::io::{self, BufRead};
@@ -159,6 +161,12 @@ fn main() {
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()))
         .unwrap_or_else(|_| "unknown".to_string());
 
+    // Container reporting is on only when the Docker socket is mounted.
+    let docker_socket =
+        env::var("PULSE_DOCKER_SOCKET").unwrap_or_else(|_| "/var/run/docker.sock".to_string());
+    let watch_docker = std::path::Path::new(&docker_socket).exists();
+    let mut container_cpu = docker::CpuHistory::new();
+
     let interval = Duration::from_secs(interval_secs);
     let mut prev_cpu: Option<CpuSnapshot> = None;
 
@@ -166,6 +174,10 @@ fn main() {
         "[pulse] started — url={} interval={}s host={}",
         base_url, interval_secs, hostname
     );
+
+    if watch_docker {
+        eprintln!("[pulse] reporting containers from {}", docker_socket);
+    }
 
     loop {
         let cycle_start = SystemTime::now();
@@ -226,6 +238,19 @@ fn main() {
                 "/ingest/metrics",
                 &serde_json::json!(metrics),
             );
+        }
+
+        // Send container states
+        if watch_docker {
+            match docker::collect(&docker_socket, &mut container_cpu) {
+                Ok(containers) => send(
+                    &base_url,
+                    &api_key,
+                    "/ingest/containers",
+                    &serde_json::json!({ "containers": containers }),
+                ),
+                Err(e) => eprintln!("[pulse] docker error: {}", e),
+            }
         }
 
         // Sleep for remaining interval (request time accounted for)
