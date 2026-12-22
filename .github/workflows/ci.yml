@@ -1,0 +1,19 @@
+name: CI
+
+# GitHub's own machines only: pull requests must never reach the runner at home.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main, develop]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pulse:test .
